@@ -1,0 +1,87 @@
+name: "CDUniverse"
+performerByFragment: false
+movieByURL:
+  - url:
+      - "https://www.cduniverse.com/productinfo.asp*"
+    script:
+      - python: |
+          import re
+          from lxml import html
+
+          url = event["url"]
+          r = self.get(url)
+          doc = html.fromstring(r.text)
+
+          out = {}
+
+          # Title
+          title = doc.xpath('//h1/text()')
+          out["title"] = title[0].strip() if title else None
+
+          # Description
+          desc = doc.xpath('//div[@id="product-description"]//text()')
+          out["description"] = " ".join([d.strip() for d in desc if d.strip()]) or None
+
+          # Front & Back Covers
+          imgs = doc.xpath('//img[contains(@src, "covers")]/@src')
+          covers = []
+          for i in imgs:
+              if "front" in i.lower():
+                  covers.append({"url": i, "type": "front"})
+              if "back" in i.lower():
+                  covers.append({"url": i, "type": "back"})
+          out["covers"] = covers
+
+          # Release Date
+          rel = doc.xpath('//td[contains(text(),"Release Date")]/following-sibling::td/text()')
+          if rel:
+              out["date"] = rel[0].strip()
+
+          # Studio
+          studio = doc.xpath('//td[contains(text(),"Studio")]/following-sibling::td//text()')
+          if studio:
+              out["studio"] = {
+                  "name": studio[0].strip()
+              }
+
+          # Cast
+          cast = []
+          for p in doc.xpath('//a[contains(@href,"/search/performer")]'):
+              name = p.text_content().strip()
+              if name:
+                  cast.append({"name": name})
+          out["performers"] = cast
+
+          # Store movie data
+          return out
+
+movieByName:
+  - script:
+      - python: |
+          import re
+          from lxml import html
+
+          # Clean up title for searching
+          raw = event["name"]
+          cleaned = re.sub(r'[\.\-_]', ' ', raw)
+          cleaned = re.sub(r'\b(XXX|DVDRip|DVD9|BDRip|Disc\s*\d+|CD\d+|XXX\w+)\b', '', cleaned, flags=re.I)
+          cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+
+          # CDUniverse search URL (Adult movies)
+          search_url = f"https://www.cduniverse.com/default.asp?style=adult&frm=lk_cd&q={cleaned.replace(' ', '+')}"
+
+          r = self.get(search_url)
+          doc = html.fromstring(r.text)
+
+          results = []
+
+          for link in doc.xpath('//a[contains(@href,"productinfo.asp")]'):
+              url = link.get("href")
+              title = link.text_content().strip()
+              if url and title:
+                  results.append({
+                      "title": title,
+                      "url": url
+                  })
+
+          return {"results": results}
